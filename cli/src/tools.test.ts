@@ -89,13 +89,15 @@ interface GeneratedFile {
   [key: string]: unknown;
 }
 function normalizeGenerationPaths<T extends { files: GeneratedFile[]; notes?: string[] }>(generation: T): T {
+  const files = generation.files.map(file => ({ ...file, path: asPosix(file.path) }));
   return {
     ...generation,
-    files: generation.files.map(f => ({ ...f, path: asPosix(f.path) })),
-    // Generators also interpolate host-joined paths into their note text — Roo's
-    // `autoImportSettingsPath` instructions quote the import file by full path —
-    // so the notes are golden input as well (#1392).
-    ...(generation.notes ? { notes: generation.notes.map(asPosix) } : {}),
+    files,
+    // Roo embeds generated file paths in its notes. Normalize only those paths
+    // so literal examples such as %APPDATA%\zero\config.json stay verbatim.
+    ...(generation.notes ? { notes: generation.notes.map(note => generation.files.reduce(
+      (normalized, file, index) => normalized.replaceAll(file.path, files[index].path), note,
+    )) } : {}),
   };
 }
 

@@ -39,6 +39,7 @@ async function main() {
   installProcessSafetyNet();
 
   const scheduler = new NodeScheduler();
+  const gatewayOnly = Boolean(process.env.RENDER || process.env.STUDIO_GATEWAY_ONLY === 'true');
 
   if (config.dbPath) {
     await restoreDbBackupIfNeeded(config.dbPath);
@@ -46,35 +47,37 @@ async function main() {
     await restoreDbBackupIfNeeded();
   }
   initDb(config.dbPath ?? undefined);
-  applyDeclarativeConfigFromEnv();
-  // After initDb: the unknown-model half of this check reads the catalog.
-  warnOnRoutingOverrideDrift();
+  if (!gatewayOnly) {
+    applyDeclarativeConfigFromEnv();
+    // After initDb: the unknown-model half of this check reads the catalog.
+    warnOnRoutingOverrideDrift();
 
-  // Reload the persisted response cache into the in-memory LRU so entries
-  // survive a restart (the daily quota-reset re-run pattern). Best-effort:
-  // a DB failure leaves the cache empty (memory-only), exactly as before.
-  loadCacheFromDb();
+    // Reload the persisted response cache into the in-memory LRU so entries
+    // survive a restart (the daily quota-reset re-run pattern). Best-effort:
+    // a DB failure leaves the cache empty (memory-only), exactly as before.
+    loadCacheFromDb();
 
-  // Cooldowns persist across restarts on purpose, but their expiry is collected
-  // lazily (isOnCooldown, per model+key). Rows for routes nothing asks about
-  // again — retired models, deleted keys, a shutdown taken while everything was
-  // benched — would otherwise stay in the table forever and weigh down every
-  // cooldown rollup. One sweep at boot, while the DB is quiet.
-  const expiredCooldowns = cleanupExpiredCooldowns();
-  if (expiredCooldowns > 0) {
-    console.log(`[ratelimit] cleared ${expiredCooldowns} expired cooldown${expiredCooldowns === 1 ? '' : 's'}`);
+    // Cooldowns persist across restarts on purpose, but their expiry is collected
+    // lazily (isOnCooldown, per model+key). Rows for routes nothing asks about
+    // again — retired models, deleted keys, a shutdown taken while everything was
+    // benched — would otherwise stay in the table forever and weigh down every
+    // cooldown rollup. One sweep at boot, while the DB is quiet.
+    const expiredCooldowns = cleanupExpiredCooldowns();
+    if (expiredCooldowns > 0) {
+      console.log(`[ratelimit] cleared ${expiredCooldowns} expired cooldown${expiredCooldowns === 1 ? '' : 's'}`);
+    }
+
+    // First-run hardening: when the dashboard is still unclaimed, mint a one-time
+    // setup code and log it. A loopback browser can finish setup without it; a
+    // remote caller must supply it (see routes/auth.ts). Regenerated each boot.
+    if (userCount() === 0) {
+      generateSetupCode();
+    }
+
+    // Load the persisted proxy settings from the DB (env var wins if set).
+    // Must happen after initDb so the settings table is ready.
+    restoreProxySettings();
   }
-
-  // First-run hardening: when the dashboard is still unclaimed, mint a one-time
-  // setup code and log it. A loopback browser can finish setup without it; a
-  // remote caller must supply it (see routes/auth.ts). Regenerated each boot.
-  if (userCount() === 0) {
-    generateSetupCode();
-  }
-
-  // Load the persisted proxy settings from the DB (env var wins if set).
-  // Must happen after initDb so the settings table is ready.
-  restoreProxySettings();
 
   const app = createApp(config);
 
@@ -82,6 +85,7 @@ async function main() {
     const display = host.includes(':') ? `[${host}]` : host;
     console.log(`Server running on http://${display}:${PORT}`);
     console.log(`Proxy endpoint: http://${display}:${PORT}/v1/chat/completions`);
+    if (gatewayOnly) return;
     startHealthChecker(scheduler);
     startCatalogSync(scheduler);
     startCooldownProbe(scheduler);
