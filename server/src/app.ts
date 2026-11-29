@@ -1,4 +1,5 @@
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -118,6 +119,18 @@ export function apiCompressionFilter(req: express.Request, res: express.Response
 export function createApp(config?: Config) {
   const cfg = config ?? loadConfig();
   const app = express();
+  if (process.env.RENDER || process.env.STUDIO_GATEWAY_ONLY === 'true') {
+    const token = process.env.STUDIO_GATEWAY_TOKEN || '';
+    if (token.length < 32) throw new Error('STUDIO_GATEWAY_TOKEN required');
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && req.path === '/api/ping') { res.json({ok:true}); return; }
+      if (!['/v1/models', '/v1/chat/completions'].includes(req.path)) { res.sendStatus(404); return; }
+      const actual = Buffer.from(req.headers.authorization || '');
+      const expected = Buffer.from('Bearer ' + token);
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) { res.sendStatus(401); return; }
+      next();
+    });
+  }
   // TRUST_PROXY (#1024): opt-in trust of X-Forwarded-* from a reverse proxy.
   // false (default) ignores forwarded headers so direct callers cannot spoof
   // the client IP; true trusts every hop; a comma-separated list of addresses
