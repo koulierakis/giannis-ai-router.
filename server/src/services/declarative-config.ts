@@ -177,6 +177,14 @@ function readConfigFromEnv(): { source: string; value: unknown } | null {
   const configPath = process.env.FREEAPI_CONFIG_PATH?.trim();
   if (configPath) return { source: configPath, value: JSON.parse(fs.readFileSync(configPath, 'utf8')) };
 
+  if (process.env.STUDIO_GATEWAY_ONLY === 'true') {
+    const keys = [
+      { platform: 'groq', key: process.env.GROQ_API_KEY, label: 'studio-env' },
+      { platform: 'openrouter', key: process.env.OPENROUTER_API_KEY, label: 'studio-env' },
+      { platform: 'google', key: process.env.STUDIO_AI_PAID_APPROVED === 'true' ? process.env.GEMINI_API_KEY : undefined, label: 'studio-env' },
+    ].filter(entry => Boolean(entry.key?.trim()));
+    return { source: 'Studio environment', value: { keys, routing: { strategy: 'priority' } } };
+  }
   return null;
 }
 
