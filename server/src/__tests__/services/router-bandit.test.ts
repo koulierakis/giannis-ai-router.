@@ -71,11 +71,19 @@ function addHistory(platform: string, modelId: string, opts: {
   }
 }
 
+function sampleModel(...args: Parameters<typeof routeRequest>): string {
+  const route = routeRequest(...args);
+  // Each sample is a completed attempt. Keep the scenarios with flights in
+  // progress in the lease tests, and release both reservations here.
+  route.release();
+  return route.modelId;
+}
+
 function pickCounts(runs: number): Record<string, number> {
   const counts: Record<string, number> = {};
   for (let i = 0; i < runs; i++) {
-    const r = routeRequest(100);
-    counts[r.modelId] = (counts[r.modelId] ?? 0) + 1;
+    const modelId = sampleModel(100);
+    counts[modelId] = (counts[modelId] ?? 0) + 1;
   }
   return counts;
 }
@@ -155,8 +163,8 @@ describe('bandit router', () => {
 
     const counts: Record<string, number> = {};
     for (let i = 0; i < 2000; i++) {
-      const r = routeRequest(100, undefined, undefined, /*requireVision=*/ true);
-      counts[r.modelId] = (counts[r.modelId] ?? 0) + 1;
+      const modelId = sampleModel(100, undefined, undefined, /*requireVision=*/ true);
+      counts[modelId] = (counts[modelId] ?? 0) + 1;
     }
     // The loop gate already guarantees this half; the pool filter is what the
     // vision-c bound below actually pins down.
@@ -518,7 +526,7 @@ describe('tool-rejecting models are deferred for tool requests (#1230)', () => {
     addModel({ platform: 'groq', modelId: 'second', name: 'Second', intelligenceRank: 2, sizeLabel: 'Large', budget: '~1M', priority: 2 });
     return first;
   };
-  const route = (requireTools: boolean, preferred?: number) => routeRequest(100, undefined, preferred, false, requireTools).modelId;
+  const route = (requireTools: boolean, preferred?: number) => sampleModel(100, undefined, preferred, false, requireTools);
 
   it('keeps the operator order until a model is benched', () => {
     seed();
